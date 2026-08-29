@@ -1,0 +1,71 @@
+name: Build Android (NDK / Termux)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    name: Android arm64-v8a (Bionic)
+
+    steps:
+      - name: Checkout stable-diffusion.cpp
+        uses: actions/checkout@v4
+        with:
+          repository: leejet/stable-diffusion.cpp
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Setup Ninja & packages
+        run: sudo apt-get update && sudo apt-get install -y ninja-build cmake zip unzip wget build-essential
+
+      - name: Install Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27b
+          add-to-path: true
+
+      - name: Configure
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          mkdir -p build-android
+          cd build-android
+          cmake .. -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-28 \
+            -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DGGML_OPENMP=OFF \
+            -DSD_OPENCL=OFF \
+            -DSD_CUDA=OFF \
+            -DSD_VULKAN=OFF \
+            -DSD_METAL=OFF
+
+      - name: Build
+        run: |
+          cd build-android
+          ninja -v -j$(nproc)
+
+      - name: Strip & prepare artifact
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          set -e
+          cd build-android
+          mkdir -p artifact
+          for b in $(find bin -maxdepth 1 -type f \( -name 'sd-cli' -o -name 'sd-server' \) 2>/dev/null); do
+            cp "$b" artifact/
+            chmod +x "artifact/$(basename "$b")"
+            llvm-strip "artifact/$(basename "$b")" || true
+          done
+          ls -lah artifact/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: sd-android-arm64-v8a
+          path: build-android/artifact/
+          retention-days: 30
